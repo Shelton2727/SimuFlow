@@ -2,6 +2,7 @@
 import argparse
 import csv
 import html
+import hashlib
 import itertools
 import json
 import math
@@ -9,8 +10,10 @@ import sqlite3
 import subprocess
 import sys
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from .core import load_batch, summarize, ValidationError
+from . import __version__
 
 
 def read_json(path):
@@ -73,8 +76,8 @@ def synthetic(params, destination, time):
 
 
 def execute_plan(plan_path, directory, step=1.0, count=21, driver=None,
-                 signals=None, timeout=60):
-    """Sequential execution in a fresh folder; publish manifest only if all pass.
+                 signals=None, timeout=60, workers=1):
+    """Bounded local execution in a fresh folder; publish manifest only if all pass.
 
     A custom Python driver is explicitly trusted code; no shell is used. Driver
     arguments are INPUT_JSON OUTPUT_CSV, both absolute paths. Driver input
@@ -85,6 +88,8 @@ def execute_plan(plan_path, directory, step=1.0, count=21, driver=None,
         raise ValidationError("Positive finite step and 1..10000 points required")
     if not math.isfinite(step * (count - 1)) or not math.isfinite(timeout) or timeout <= 0:
         raise ValidationError("Invalid time grid or timeout")
+    if type(workers) is not int or not 1 <= workers <= 8:
+        raise ValidationError('workers must be an integer in 1..8')
     plan = read_json(plan_path)
     if not isinstance(plan, dict) or plan.get("schema_version") != 1:
         raise ValidationError("Expected plan schema_version 1")
@@ -117,47 +122,59 @@ def execute_plan(plan_path, directory, step=1.0, count=21, driver=None,
             raise ValidationError("Driver must be a Python file")
     root = Path(directory).resolve()
     root.mkdir(parents=False, exist_ok=False)
-    manifest = {"schema_version": 1, "time": time, "signals": signals, "runs": []}
-    receipts = []
-    for i, params in enumerate(runs, 1):
-        rid = f"run-{i:04d}"
-        folder = root / rid
+    provenance = {"kind": "synthetic", "version": __version__} if driver is None else {
+        "kind": "external-python", "script_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
+        "version": __version__}
+    spec = {"schema_version": 1, "runs": runs, "time": time, "signals": signals, "driver": provenance}
+    batch_sha = hashlib.sha256(json.dumps(spec, sort_keys=True, allow_nan=False,
+                                         separators=(",", ":")).encode("utf-8")).hexdigest()
+    write_json(root / "batch.json", dict(spec, batch_sha256=batch_sha))
+    template = {"schema_version": 1, "time": time, "signals": signals}
+
+    def execute_one(item):
+        i, params = item
+        name = f"run-{i:04d}"
+        rid = f"B-{batch_sha}-{i:04d}"
+        folder = root / name
         folder.mkdir()
         destination = folder / "result.csv"
         input_file = folder / "input.json"
         write_json(input_file, {"parameters": params, "time": time, "signals": signals})
-        entry = {"id": rid, "file": f"{rid}/result.csv", "parameters": params}
-        receipt = {"id": rid, "status": "failed"}
+        entry = {"id": rid, "file": f"{name}/result.csv", "parameters": params}
+        receipt = {"id": rid, "folder": name, "status": "failed"}
         try:
             if driver is None:
                 synthetic(params, destination, time)
             else:
+                if hashlib.sha256(driver.read_bytes()).hexdigest() != provenance["script_sha256"]:
+                    raise ValidationError("Driver content changed")
                 with (folder / "stdout.log").open("wb") as stdout, (folder / "stderr.log").open("wb") as stderr:
-                    proc = subprocess.run(
-                        [sys.executable, str(driver), str(input_file), str(destination)],
-                        cwd=folder, stdout=stdout, stderr=stderr, timeout=timeout,
-                        check=False,
-                    )
+                    proc = subprocess.run([sys.executable, str(driver), str(input_file), str(destination)],
+                                          cwd=folder, stdout=stdout, stderr=stderr, timeout=timeout, check=False)
                 if proc.returncode != 0:
                     raise ValidationError(f"Driver returned {proc.returncode}")
-            single = dict(manifest, runs=[entry])
-            check = root / "checking.json"
-            write_json(check, single)
+            check = root / f"checking-{i:04d}.json"
+            write_json(check, dict(template, runs=[entry]))
             try:
-                validated = load_batch(check)[0]
+                entry["sha256"] = load_batch(check)[0]["sha256"]
             finally:
                 check.unlink()
-            entry["sha256"] = validated["sha256"]
-            manifest["runs"].append(entry)
             receipt["status"] = "passed"
-        except (OSError, ValueError, OverflowError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, OverflowError, subprocess.SubprocessError, csv.Error) as exc:
             receipt["error"] = str(exc)
-        receipts.append(receipt)
-    write_json(root / "receipts.json", receipts)
-    if len(manifest["runs"]) != len(runs):
+            entry = None
+        return entry, receipt
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(execute_one, enumerate(runs, 1)))
+    entries = [entry for entry, _ in results if entry is not None]
+    write_json(root / "receipts.json", [receipt for _, receipt in results])
+    if len(entries) != len(runs):
         raise ValidationError(f"Batch incomplete; see {root / 'receipts.json'}")
-    write_json(root / "manifest.json", manifest)
-    return {"runs": len(runs), "manifest": str(root / "manifest.json")}
+    draft = root / "manifest.pending.json"
+    write_json(draft, dict(template, runs=entries))
+    draft.rename(root / "manifest.json")
+    return {"runs": len(runs), "batch_sha256": batch_sha, "manifest": str(root / "manifest.json")}
 
 
 def export_features(database, destination):
@@ -263,7 +280,7 @@ def main(argv=None):
     r = sub.add_parser("run"); r.add_argument("plan"); r.add_argument("directory")
     r.add_argument("--step", type=float, default=1.0); r.add_argument("--count", type=int, default=21)
     r.add_argument("--driver"); r.add_argument("--signals", nargs="+")
-    r.add_argument("--timeout", type=float, default=60)
+    r.add_argument("--timeout", type=float, default=60); r.add_argument("--workers", type=int, default=1)
     e = sub.add_parser("export"); e.add_argument("db"); e.add_argument("output")
     a = sub.add_parser("adapt"); a.add_argument("source"); a.add_argument("output"); a.add_argument("mapping")
     h = sub.add_parser("report"); h.add_argument("db"); h.add_argument("output")
@@ -272,7 +289,7 @@ def main(argv=None):
         if args.command == "plan":
             result = create_plan(args.grid, args.output)
         elif args.command == "run":
-            result = execute_plan(args.plan, args.directory, args.step, args.count, args.driver, args.signals, args.timeout)
+            result = execute_plan(args.plan, args.directory, args.step, args.count, args.driver, args.signals, args.timeout, args.workers)
         elif args.command == "export":
             result = export_features(args.db, args.output)
         elif args.command == "adapt":

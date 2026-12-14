@@ -8,6 +8,7 @@ from simuflow.core import ingest, load_batch, ValidationError
 from simuflow.workflow import (grid, create_plan, execute_plan, export_features,
                                adapt_csv, report, write_json)
 from simuflow.surrogate import evaluate_and_rank
+from simuflow.desktop import run_project
 
 
 class WorkflowTests(unittest.TestCase):
@@ -97,6 +98,24 @@ class WorkflowTests(unittest.TestCase):
         self.assertEqual(result["evaluation"]["train_designs"]+result["evaluation"]["test_designs"],12)
         self.assertLess(result["evaluation"]["metrics"]["mae"],result["evaluation"]["mean_baseline"]["mae"])
 
+    def test_multiple_batches_and_parallel_idempotence(self):
+        plan = self.plan({"amplitude":[1,2],"tau":[2],"offset":[10]})
+        first, second, third = (self.root/p for p in ("first","second","third"))
+        a = execute_plan(plan,first,count=3,workers=2)
+        b = execute_plan(plan,second,count=3,workers=1)
+        self.assertEqual(a["batch_sha256"],b["batch_sha256"])
+        db = self.root/"multi.sqlite"
+        self.assertEqual(ingest(first/"manifest.json",db)["inserted"],2)
+        self.assertEqual(ingest(second/"manifest.json",db)["skipped"],2)
+        c = execute_plan(plan,third,count=4,workers=2)
+        self.assertNotEqual(a["batch_sha256"],c["batch_sha256"])
+        self.assertEqual(ingest(third/"manifest.json",db)["inserted"],2)
+
+    def test_desktop_orchestrator_without_display(self):
+        path=self.root/"project"
+        result=run_project(path,{"amplitude":[1,2],"tau":[2],"offset":[10]},count=3,workers=2)
+        self.assertTrue(result.is_file())
+        self.assertTrue((path/"features.csv").is_file())
 
 if __name__ == "__main__":
     unittest.main()

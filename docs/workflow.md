@@ -29,7 +29,11 @@ Edit the mapping for your actual columns. No interpolation, unit conversion, or 
 
 The runner can invoke a trusted local Python script via --driver PATH. It receives two positional arguments: absolute input JSON and absolute output CSV paths. The input includes parameters, time grid and signals. The script must produce the exact requested columns and return exit code zero. examples/driver.py demonstrates the contract using synthetic data. For actual solvers write your own integration using your licensed solver API or executable, and supply appropriate --signals. SimuFlow does not install, license or directly support proprietary solvers. Do not execute unknown driver scripts.
 
-Each run has its own folder and input file. External stdout/stderr are captured there. On timeout, nonzero exit, or validation failure a receipt is recorded. A complete batch manifest is only published after all runs pass. Existing batch directories are not overwritten. The runner is sequential and local; no remote execution, process-tree kill guarantee, resume or distributed scheduler is claimed.
+Each run has its own folder and input file. External stdout/stderr are captured there. On timeout, nonzero exit, or validation failure a receipt is recorded. A complete batch manifest is only published after all runs pass. Existing batch directories are not overwritten. The runner is local and supports --workers 1 through 8 (default 1). Respect solver license and memory limits. Batch identities include ordered parameter combinations, grid, signals and driver identity. Exact repeats share run IDs; different batches do not. External dependencies, solver versions and hardware are not fingerprinted. Nondeterministic output under the same identity is deliberately rejected. No remote execution, process-tree kill guarantee, resume or distributed scheduler is claimed.
+
+## Desktop launcher
+
+Run `python -m simuflow.desktop` on a system with Tk and a graphical session. Edit the parameter grid, choose a fresh workspace, optionally select your own trusted Python driver or a candidate CSV, and run the pipeline. Leave candidates blank if ML is not installed. A headless orchestration test exercises this path; graphical widget interactions are not covered by CI. Use the CLI on headless servers.
 
 ## Limits
 
