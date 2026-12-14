@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simuflow-toolkit"
+version = "0.1.0"
+description = "Validate, index and summarize simulation time-series batches"
+readme = "README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+dependencies = []
+
+[project.scripts]
+simuflow = "simuflow.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["simuflow*"]

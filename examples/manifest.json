@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "time": {"start": 0, "step": 10, "count": 4},
+  "signals": ["temperature", "heat_flux"],
+  "runs": [
+    {"id": "demo-a", "file": "run_a.csv", "parameters": {"thickness_mm": 10}},
+    {"id": "demo-b", "file": "run_b.csv", "parameters": {"thickness_mm": 20}}
+  ]
+}
