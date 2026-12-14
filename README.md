@@ -4,7 +4,7 @@ A small, solver-agnostic toolkit for reproducible simulation time-series batches
 
 [中文说明](README.zh-CN.md) · [Contributing](CONTRIBUTING.md)
 
-**Status:** early prototype (v0.1.0). The example data are synthetic; no solver or private research data is included. No user base or external adoption is claimed.
+**Status:** early-stage toolkit (v0.2.0). The example data are synthetic; no solver or private research data is included. No user base or external adoption is claimed.
 
 ## Quick start
 
@@ -30,7 +30,11 @@ See `examples/manifest.json`. Schema version 1 requires a time grid (`start`, `s
 - Idempotence is based on the run ID, original file SHA-256 and canonicalized metadata. Different run IDs are not deduplicated.
 - Files cannot resolve outside the manifest directory. The toolkit is intended for trusted local data, not an internet-facing upload service.
 - Validation checks structure and consistency, not physical correctness. Summaries are descriptive, not predictions. All rows are held in memory; use modest batches.
-- No solver launching, distributed scheduling, model fitting or GUI in v0.1.0. These are potential extensions, not implemented features.
+- Local trusted Python driver execution, parameter sweeps, feature export, standalone HTML reports and optional grouped-holdout surrogate evaluation are available via the workflow modules. No native solver integration, distributed scheduler, persistent model deployment or interactive GUI is included.
+
+## Full workflow
+
+See [the end-to-end workflow guide](docs/workflow.md) for a reproducible 24-design synthetic sweep, CSV/SQLite pipeline, visual report, optional Ridge/Random Forest/ExtraTrees evaluation and candidate ranking. Install ML dependencies with `python -m pip install ".[ml]"`. The base toolkit remains standard-library-only.
 
 ## Contributing
 
