@@ -6,6 +6,7 @@ import json
 import math
 import sqlite3
 from pathlib import Path
+from contextlib import closing
 
 class ValidationError(ValueError):
     pass
@@ -95,7 +96,7 @@ def ingest(manifest_path, database):
     """Validate whole batch first. Any conflict rolls back all inserts."""
     batch = load_batch(manifest_path)
     added = skipped = 0
-    with sqlite3.connect(database) as conn:
+    with closing(sqlite3.connect(database)) as conn, conn:
         conn.execute('PRAGMA foreign_keys = ON')
         conn.execute('BEGIN IMMEDIATE')
         conn.execute('CREATE TABLE IF NOT EXISTS runs (id TEXT PRIMARY KEY, sha256 TEXT NOT NULL, metadata TEXT NOT NULL)')
@@ -117,7 +118,7 @@ def summarize(database):
     """Return deterministic per-run statistics, without modifying the DB."""
     uri = Path(database).resolve().as_uri() + '?mode=ro'
     output = []
-    with sqlite3.connect(uri, uri=True) as conn:
+    with closing(sqlite3.connect(uri, uri=True)) as conn:
         for rid, digest, metadata in conn.execute('SELECT id,sha256,metadata FROM runs ORDER BY id'):
             meta = json.loads(metadata)
             rows = [(t,json.loads(s)) for t,s in conn.execute('SELECT time,signals FROM points WHERE run_id=? ORDER BY time', (rid,))]
